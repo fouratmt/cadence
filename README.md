@@ -56,14 +56,15 @@ Cadence offers installation on each visit over HTTPS. **Install** opens the brow
 
 ### Implemented
 
-- Rounds and Tabata with editable preparation, work, rest, round count, and cooldown. Tabata adds a cycle count and a recovery interval between cycles. The default Tabata has three cycles of eight rounds and takes 18 minutes and 50 seconds.
+- Rounds and Tabata with editable preparation, work, rest, round count, and cooldown. Tabata adds a cycle count and a recovery interval between cycles. The default Tabata has three cycles of eight rounds and takes 14 minutes and 10 seconds.
 - Edge-to-edge interval countdown on phones in portrait, with tall, condensed digits and a larger next-phase preview.
 - Rounds, Tabata, and Stopwatch fit between the pinned Cadence header and mode bar. Settings, the timer editor, and lap history can scroll independently.
 - The phase panel shows the main clock and time left in the workout. The bottom bar identifies the timer mode, and a small heading identifies the loaded preset.
 - The compact mobile header and mode bar leave more room for the countdown. Browser tabs follow the visible viewport as toolbars move. On the iPhone Home Screen, the app uses the window edges, follows the keyboard while editing, and keeps the mode buttons above the home indicator.
 - Start, pause, resume, skip, reset, and automatic phase changes. The countdown recalculates from elapsed time after a browser interruption. Session state survives a reload in the same tab or app window.
+- One timer can run at a time in the app window. Use the header to return to an active timer. Resets require confirmation, and completed workouts show elapsed time, completed and skipped rounds, and a repeat action.
 - Stopwatch with an adjustable preparation countdown and recurring lap bells. Both can be set to zero. Use **Lap** to record individual splits and cumulative times.
-- Create, edit, copy, delete, and load named timers in **More**. Presets and settings are stored on the device.
+- Create, edit, copy, delete, and load named timers in **More**. Use **Timers** on the Ready screen to load a preset for the current mode. The editor keeps Save, total duration, and estimated finish in view and asks before discarding changes. Presets and settings are stored on the device.
 - Short bips at 3, 2, and 1 seconds, followed by a cue at the phase change. Choose tubular bells, hand chimes, soft chimes, or **Sport / Military** in **Settings**. The Sport / Military style starts work with a sustained whistle and uses shorter whistles for the other phases. Adjust the volume or tap **Preview**. Bundled English spoken cues and a screen flash are optional. The flash respects reduced-motion settings.
 - On iPhone and iPad, **Start**, **Resume**, and **Preview** enable media playback for the selected cues. Cadence renders them from its bundled audio, with the selected volume applied before playback.
 - Screen Wake Lock during running timers, requested again when you return. If the browser denies it, the app displays a message. A manually locked or suspended device can miss cues even though the timer catches up on return. [Screen Wake Lock API](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API) · [Chrome Page Lifecycle](https://developer.chrome.com/docs/web-platform/page-lifecycle-api)

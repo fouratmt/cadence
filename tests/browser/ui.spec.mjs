@@ -1,5 +1,5 @@
 import axe from "axe-core";
-import { expect, test } from "./fixtures.mjs";
+import { durationWheel, expect, test } from "./fixtures.mjs";
 
 test("keeps the oversized countdown and controls visible across viewport sizes", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
@@ -230,15 +230,16 @@ test("fills the iPhone Home Screen window and makes room for the editor keyboard
   expect(932 - Math.round(tab.y + tab.height)).toBe(34);
 
   await page.getByRole("button", { name: "Edit timer", exact: true }).click();
-  const seconds = page.getByRole("group", { name: "Work", exact: true }).getByLabel("Sec");
-  await seconds.focus();
+  await page.getByRole("button", { name: "Save as new timer", exact: true }).click();
+  const timerName = page.getByLabel("Timer name");
+  await expect(timerName).toBeFocused();
   await page.evaluate(() => {
     window.visualViewport.height = 540;
     window.visualViewport.dispatchEvent(new Event("resize"));
   });
   await expect.poll(footerEdge).toBe(540);
 
-  await seconds.blur();
+  await timerName.blur();
   await expect.poll(footerEdge).toBe(932);
   await page.getByRole("button", { name: "Back", exact: true }).click();
 
@@ -262,6 +263,30 @@ test("supports keyboard navigation and marks the active timer mode", async ({ pa
   await start.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeFocused();
+});
+
+test("selects and saves wheel values by scrolling or tapping without accepting typed digits", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("./");
+  const edit = page.getByRole("button", { name: "Edit timer", exact: true });
+  await edit.click();
+  const seconds = durationWheel(page, "Prepare");
+  await expect(seconds).toHaveAttribute("aria-valuenow", "10");
+  await seconds.getByText("11", { exact: true }).click();
+  await expect(seconds).toHaveAttribute("aria-valuenow", "11");
+
+  await seconds.hover();
+  await page.mouse.wheel(0, 84);
+  await expect.poll(async () => Number(await seconds.getAttribute("aria-valuenow"))).toBeGreaterThan(11);
+  await seconds.press("End");
+  await seconds.press("4");
+  await expect(seconds).toHaveAttribute("aria-valuenow", "59");
+  await expect(page.locator("#editor-total")).toHaveText("11:14");
+
+  await page.getByRole("button", { name: "Save timer", exact: true }).click();
+  await expect(page.locator("#phase-time")).toHaveText("00:59");
+  await edit.click();
+  await expect(seconds).toHaveAttribute("aria-valuenow", "59");
 });
 
 test("suppresses a phase flash when the browser requests reduced motion", async ({ page }) => {

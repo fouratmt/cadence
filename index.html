@@ -28,6 +28,7 @@
     <symbol id="i-stopwatch" viewBox="0 0 24 24"><circle cx="12" cy="14" r="7"/><path d="M10 2h4m-2 0v5m5 1 2-2m-7 4v4l2 1"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><path class="icon-knob" d="M8 4v4m8 2v4m-6 2v4"/></symbol>
+    <symbol id="i-presets" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="m15 5 4 4m-2-6 4 4-12 12-5 1 1-5Z"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8 4.8v14.4L20 12Z"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 5h4v14H6zm8 0h4v14h-4z"/></symbol>
@@ -55,9 +56,15 @@
           </a>
           <small class="app-version" id="app-version"></small>
         </div>
-        <button class="button button-quiet masthead-setting" type="button" data-action="settings">
-          <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span>
-        </button>
+        <div class="masthead-actions">
+          <button id="return-workout" class="button button-quiet" type="button" data-action="return-workout" aria-label="Return to workout" aria-describedby="return-timer-state" hidden>
+            <svg class="icon" aria-hidden="true"><use id="return-timer-icon" href="#i-rounds"/></svg>
+            <span class="return-timer-copy"><span id="return-timer-label">Workout</span><small id="return-timer-state"></small></span>
+          </button>
+          <button class="button button-quiet masthead-setting" type="button" data-action="settings">
+            <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span>
+          </button>
+        </div>
       </header>
 
       <aside id="install-notice" class="pwa-notice" aria-labelledby="install-notice-title" hidden>
@@ -82,24 +89,27 @@
 
     <main id="main">
       <section id="interval-view" class="timer-view" aria-labelledby="interval-title">
-        <div class="console interval-console">
-          <div id="phase-panel" class="phase-panel" data-phase="work">
+        <div id="interval-console" class="console interval-console">
+          <div id="phase-panel" class="phase-panel" data-phase="prepare">
             <div class="phase-top">
               <h1 id="interval-title" class="timer-title visually-hidden" tabindex="-1">Rounds</h1>
               <div class="phase-header">
-                <p id="phase-name" class="phase-name" aria-live="polite">Work</p>
+                <p id="phase-name" class="phase-name" aria-live="polite">Prepare</p>
                 <div class="phase-controls">
                   <span id="phase-status" class="phase-status">Ready</span>
+                  <button class="button phase-edit phase-picker" type="button" data-action="choose-preset" id="interval-presets" aria-label="Choose from saved timers" hidden>
+                    <svg class="icon" aria-hidden="true"><use href="#i-presets"/></svg><span>Timers</span>
+                  </button>
                   <button class="button button-icon phase-edit" type="button" data-action="edit-timer" id="edit-timer" aria-label="Edit timer" title="Edit timer">
                     <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
                   </button>
                 </div>
               </div>
             </div>
-            <div class="clock-well"><div id="phase-time" class="phase-time interval-time" role="timer">01:00</div></div>
+            <div class="clock-well"><div id="phase-time" class="phase-time interval-time" role="timer">00:10</div></div>
             <div class="phase-bottom">
               <div class="workout-summary" id="interval-detail">
-                <p class="workout-duration"><span class="label" id="workout-total-label">Workout total</span><span id="workout-total">09:20</span></p>
+                <p class="workout-duration"><span class="label" id="workout-total-label">Workout total</span><span id="workout-total">10:25</span></p>
                 <p class="workout-finish" id="workout-finish" hidden><span class="label">Est. finish</span><time id="workout-finish-time"></time></p>
               </div>
               <p class="phase-detail" id="active-workout" hidden>Workout in progress</p>
@@ -107,20 +117,19 @@
             </div>
           </div>
           <div class="console-rail">
-            <div id="next-panel" class="next-panel" data-phase="rest">
-              <div><p class="label">Up next</p><p id="next-name" class="next-name">Rest</p></div>
-              <span id="next-time" class="next-time">00:10</span>
+            <div id="next-panel" class="next-panel" data-phase="work">
+              <div><p class="label">Up next</p><p id="next-name" class="next-name">Work</p></div>
+              <span id="next-time" class="next-time">01:00</span>
             </div>
             <div class="round-panel">
               <div class="round-summary">
-                <p class="label" id="round-label">Round</p>
+                <p class="label">Round</p>
                 <p class="round-count"><span id="round-current">01</span><span class="round-divider">/</span><span id="round-total">08</span></p>
               </div>
               <div id="round-track" class="round-track" aria-hidden="true"></div>
               <p class="cycle-summary" id="cycle-summary" hidden>Cycle <span id="cycle-progress"></span></p>
             </div>
             <div class="console-actions">
-              <button id="return-workout" class="button button-primary" type="button" data-action="return-workout" hidden>Return to workout</button>
               <button id="interval-main" class="button button-primary" type="button" data-action="interval-main">
                 <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Start</span>
               </button>
@@ -131,6 +140,22 @@
                 <svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg>
               </button>
             </div>
+          </div>
+        </div>
+        <div id="completion-panel" class="completion-panel" hidden>
+          <div class="completion-content">
+            <svg class="icon completion-icon" aria-hidden="true"><use href="#i-check"/></svg>
+            <h1 id="completion-title" tabindex="-1">Workout complete</h1>
+            <p id="completion-name"></p>
+            <dl class="completion-stats">
+              <div><dt id="completion-time-label">Elapsed time</dt><dd id="completion-time"></dd></div>
+              <div><dt id="completion-rounds-label">Rounds completed</dt><dd id="completion-rounds"></dd></div>
+              <div id="completion-skips"><dt>Rounds skipped</dt><dd id="completion-skipped"></dd></div>
+            </dl>
+          </div>
+          <div class="completion-actions">
+            <button class="button button-primary" id="repeat-workout" type="button" data-action="repeat-workout"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg> Repeat workout</button>
+            <button class="button button-quiet" type="button" data-action="done-workout">Done</button>
           </div>
         </div>
       </section>
@@ -144,6 +169,9 @@
                 <p class="phase-name" id="stopwatch-phase">Elapsed</p>
                 <div class="phase-controls">
                   <span class="phase-status" id="stopwatch-status">Ready</span>
+                  <button class="button phase-edit phase-picker" type="button" data-action="choose-preset" id="stopwatch-presets" aria-label="Choose from saved timers" hidden>
+                    <svg class="icon" aria-hidden="true"><use href="#i-presets"/></svg><span>Timers</span>
+                  </button>
                   <button id="edit-stopwatch" class="button button-icon phase-edit" type="button" data-action="edit-timer" aria-label="Edit timer" title="Edit timer">
                     <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
                   </button>
@@ -199,9 +227,17 @@
       <section id="editor-view" class="content-view" aria-labelledby="editor-title" hidden>
         <button class="button button-back" type="button" data-action="close-editor"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg> Back</button>
         <div class="page-heading">
-          <div><h1 id="editor-title" tabindex="-1">Edit timer</h1><p class="heading-detail" id="editor-total-wrap"><span id="editor-total">09:20</span> total</p></div>
+          <div><h1 id="editor-title" tabindex="-1">Edit timer</h1></div>
         </div>
         <form id="timer-form">
+          <div class="editor-toolbar">
+            <div class="heading-detail editor-summary" id="editor-total-wrap">
+              <p><span id="editor-total">10:25</span> total</p>
+              <p id="editor-finish" hidden>Est. finish <time id="editor-finish-time"></time></p>
+            </div>
+            <button class="button button-primary" type="submit">Save timer</button>
+            <p class="form-note" id="editor-note" role="status" hidden></p>
+          </div>
           <div id="preset-fields" class="list-panel form-info" hidden>
             <label for="preset-name">Timer name</label>
             <input id="preset-name" type="text" maxlength="48" placeholder="e.g. Boxing practice" autocomplete="off">
@@ -210,10 +246,8 @@
           </div>
           <div class="list-panel duration-list" id="duration-list"></div>
           <div class="form-actions">
-            <button class="button button-primary" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg> Save timer</button>
             <button class="button button-quiet" type="button" data-action="save-as"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Save as new timer</button>
           </div>
-          <p class="form-note" id="editor-note" hidden></p>
         </form>
       </section>
 
@@ -254,6 +288,20 @@
       <a href="#more" data-mode="more"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg><span>More</span></a>
     </nav>
   </div>
+
+  <dialog id="preset-picker" aria-labelledby="preset-picker-title">
+    <h2 id="preset-picker-title">Saved timers</h2>
+    <ul class="preset-list preset-choices" id="preset-choices"></ul>
+    <form method="dialog"><button class="button button-quiet">Cancel</button></form>
+  </dialog>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-description">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-description"></p>
+      <div class="form-actions"><button class="button button-quiet" value="cancel" autofocus>Cancel</button><button id="confirm-action" class="button button-danger" value="confirm"></button></div>
+    </form>
+  </dialog>
 
   <dialog id="delete-dialog" aria-labelledby="delete-title">
     <form method="dialog">

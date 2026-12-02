@@ -23,9 +23,9 @@ test("rejects incomplete timers, invalid rounds and durations outside the editor
   }
 });
 
-test("keeps the advertised defaults at 9:20 for Rounds and 18:50 for Tabata", () => {
-  assert.equal(buildTimeline(DEFAULT_TIMERS.rounds).total, 560_000);
-  assert.equal(buildTimeline(DEFAULT_TIMERS.tabata).total, 1_130_000);
+test("keeps the advertised defaults at 10:25 for Rounds and 14:10 for Tabata", () => {
+  assert.equal(buildTimeline(DEFAULT_TIMERS.rounds).total, 625_000);
+  assert.equal(buildTimeline(DEFAULT_TIMERS.tabata).total, 850_000);
 });
 
 test("builds contiguous phases with rest between work rounds only", () => {

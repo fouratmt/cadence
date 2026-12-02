@@ -1,4 +1,4 @@
-import { expect, test, trackScheduledAudio } from "./fixtures.mjs";
+import { chooseWheelValue, durationWheel, expect, test, trackScheduledAudio } from "./fixtures.mjs";
 
 async function openWithClock(page, path = "./") {
   const start = new Date("2026-01-01T12:00:00Z");
@@ -64,7 +64,7 @@ test("plays iPhone Home Screen cues through the media element unlocked by Start"
     expect(bip.peak).toBeGreaterThan(.1);
   }
   await page.clock.runFor(1000);
-  await expect(page.locator("#phase-name")).toHaveText("Complete");
+  await expect(page.getByRole("heading", { name: "Workout complete" })).toBeVisible();
   await expect.poll(async () => (await clips()).length).toBe(6);
   expect((await clips()).at(-1).seconds).toBeGreaterThan(.5);
 
@@ -81,22 +81,25 @@ test("sounds one bip at 3, 2, and 1 seconds before the next phase bell", async (
   await openWithClock(page);
   const button = (name) => page.getByRole("button", { name, exact: true });
   await button("Start").click();
-  await expect.poll(async () => (await audio()).map(({ kind }) => kind)).toEqual(["bell", "bell", "bell"]);
+  await expect.poll(async () => (await audio()).map(({ kind }) => kind)).toEqual(["bell", "bell"]);
+  await page.clock.fastForward(10_000);
+  await expect(page.locator("#phase-name")).toHaveText("Work");
+  await expect.poll(async () => (await audio()).map(({ kind }) => kind)).toEqual(["bell", "bell", "bell", "bell", "bell"]);
 
   await page.clock.fastForward(56_000);
   await expect(page.locator("#phase-time")).toHaveText("00:04");
-  expect(await audio()).toHaveLength(3);
+  expect(await audio()).toHaveLength(5);
   const countdownStart = await page.evaluate(() => Date.now() + 1000);
 
   await page.clock.runFor(1000);
   await button("Pause").click();
   await page.clock.runFor(5000);
   await button("Resume").click();
-  expect((await audio()).slice(3)).toEqual([{ kind: "bip", time: countdownStart }]);
+  expect((await audio()).slice(5)).toEqual([{ kind: "bip", time: countdownStart }]);
 
   await page.getByRole("link", { name: "Stopwatch", exact: true }).click();
   await page.clock.runFor(3000);
-  await expect.poll(async () => (await audio()).slice(3)).toEqual([
+  await expect.poll(async () => (await audio()).slice(5)).toEqual([
     { kind: "bip", time: countdownStart },
     { kind: "bip", time: countdownStart + 6000 },
     { kind: "bip", time: countdownStart + 7000 },
@@ -110,13 +113,13 @@ test("runs prepare, work, rest, and cooldown with pause, reload, skip, and reset
   const phase = page.locator("#phase-name");
   const time = page.locator("#phase-time");
   const button = (name) => page.getByRole("button", { name, exact: true });
-  await expect(time).toHaveText("00:05");
-  await expect(page.locator("#workout-total")).toHaveText("18:50");
+  await expect(time).toHaveText("00:10");
+  await expect(page.locator("#workout-total")).toHaveText("14:10");
   await expect(page.locator("#workout-total-label")).toHaveText("Workout total");
 
   await button("Edit timer").click();
-  for (const [name, seconds] of [["Prepare", "2"], ["Work", "3"], ["Rest", "2"], ["Cooldown", "1"]]) {
-    await page.getByRole("group", { name, exact: true }).getByLabel("Sec").fill(seconds);
+  for (const [name, seconds] of [["Prepare", 2], ["Work", 3], ["Rest", 2], ["Cooldown", 1]]) {
+    await chooseWheelValue(durationWheel(page, name), seconds);
   }
   await page.getByRole("group", { name: "Rounds", exact: true }).getByLabel("Count").fill("2");
   await page.getByRole("group", { name: "Cycles", exact: true }).getByLabel("Count").fill("1");
@@ -152,13 +155,30 @@ test("runs prepare, work, rest, and cooldown with pause, reload, skip, and reset
   await page.clock.runFor(3000);
   await expect(phase).toHaveText("Cooldown");
   await page.clock.runFor(1000);
-  await expect(phase).toHaveText("Complete");
-  await expect(time).toHaveText("00:00");
-  await expect(button("Skip interval")).toBeDisabled();
+  await expect(page.getByRole("heading", { name: "Workout complete" })).toBeVisible();
+  await expect(page.locator("#completion-time")).toHaveText("00:09");
+  await expect(page.locator("#completion-rounds")).toHaveText("1");
+  await expect(page.locator("#completion-skipped")).toHaveText("1");
+  await expect(button("Skip interval")).toBeHidden();
+  await page.setViewportSize({ width: 568, height: 280 });
+  await expect.poll(async () => {
+    await page.clock.runFor(32);
+    return page.locator(".app-shell").evaluate((shell) => shell.getBoundingClientRect().height);
+  }).toBe(280);
+  for (const id of ["completion-time", "completion-rounds", "completion-skipped", "repeat-workout"]) {
+    await expect(page.locator(`#${id}`)).toBeInViewport({ ratio: 1 });
+  }
+  await page.reload();
+  await expect(page.locator("#completion-skipped")).toHaveText("1");
 
-  await button("Restart").click();
+  await button("Repeat workout").click();
   await expect(phase).toHaveText("Prepare");
   await button("Reset timer").click();
+  const reset = page.getByRole("dialog", { name: "Reset workout?" });
+  await reset.getByRole("button", { name: "Cancel" }).click();
+  await expect(button("Pause")).toBeEnabled();
+  await button("Reset timer").click();
+  await reset.getByRole("button", { name: "Reset workout", exact: true }).click();
   await expect(button("Start")).toBeEnabled();
   await expect(time).toHaveText("00:02");
 });
@@ -169,9 +189,10 @@ test("saves Tabata cycles and starts a new round after cycle recovery", async ({
   const field = (name) => page.getByRole("group", { name, exact: true });
   await button("Edit timer").click();
   await expect(field("Cycles").getByLabel("Count")).toHaveValue("3");
-  await expect(field("Rest between cycles").getByLabel("Sec")).toHaveValue("30");
-  for (const [name, seconds] of [["Prepare", "0"], ["Work", "2"], ["Rest between cycles", "3"], ["Cooldown", "0"]]) {
-    await field(name).getByLabel("Sec").fill(seconds);
+  await expect(durationWheel(page, "Rest between cycles", "minutes")).toHaveAttribute("aria-valuenow", "1");
+  await chooseWheelValue(durationWheel(page, "Rest between cycles", "minutes"), 0);
+  for (const [name, seconds] of [["Prepare", 0], ["Work", 2], ["Rest between cycles", 3], ["Cooldown", 0]]) {
+    await chooseWheelValue(durationWheel(page, name), seconds);
   }
   await field("Rounds").getByLabel("Count").fill("1");
   await field("Cycles").getByLabel("Count").fill("2");
@@ -187,11 +208,42 @@ test("saves Tabata cycles and starts a new round after cycle recovery", async ({
   await expect(page.locator("#cycle-summary")).toHaveText("Cycle 2 / 2");
   await expect(page.locator("#round-current")).toHaveText("01");
   await page.clock.runFor(2000);
-  await expect(page.locator("#phase-name")).toHaveText("Complete");
+  await expect(page.getByRole("heading", { name: "Workout complete" })).toBeVisible();
+  await expect(page.locator("#completion-rounds")).toHaveText("2");
+  await expect(page.locator("#completion-time")).toHaveText("00:07");
+  await button("Done").click();
+  await expect(button("Start")).toBeEnabled();
 });
 
 test.describe("workout finish estimate", () => {
   test.use({ locale: "en-GB", timezoneId: "Europe/Paris" });
+
+  test("previews the finish before starting and updates it while editing the timer", async ({ page }) => {
+    await openWithClock(page);
+    const readyEstimate = page.locator("#workout-finish-time");
+    const editorEstimate = page.locator("#editor-finish-time");
+    await expect(readyEstimate).toHaveText("13:11");
+    await page.clock.runFor(35_000);
+    await expect(readyEstimate).toHaveText("13:12");
+
+    await page.getByRole("button", { name: "Edit timer", exact: true }).click();
+    await expect(editorEstimate).toHaveText("13:12");
+    await chooseWheelValue(durationWheel(page, "Work"), 10);
+    await expect(page.locator("#editor-total")).toHaveText("11:45");
+    await expect(editorEstimate).toHaveText("13:13");
+    await page.clock.runFor(40_000);
+    await expect(editorEstimate).toHaveText("13:14");
+
+    await durationWheel(page, "Cooldown").scrollIntoViewIfNeeded();
+    await expect(editorEstimate).toBeInViewport();
+    await expect(page.getByRole("button", { name: "Save timer", exact: true })).toBeInViewport();
+
+    await page.getByRole("button", { name: "Save timer", exact: true }).click();
+    await expect(readyEstimate).toHaveText("13:14");
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    await page.clock.runFor(1000);
+    await expect(readyEstimate).toHaveText("13:14");
+  });
 
   test("shows the finish time across midnight and updates it after a pause or skip", async ({ page }) => {
     const start = new Date("2026-01-01T22:59:00Z");
@@ -201,26 +253,30 @@ test.describe("workout finish estimate", () => {
 
     const button = (name) => page.getByRole("button", { name, exact: true });
     const estimate = page.locator("#workout-finish-time");
-    await expect(estimate).toBeHidden();
+    await expect(estimate).toHaveText("00:13");
+    await button("Edit timer").click();
+    await expect(page.locator("#editor-finish-time")).toHaveText("00:13");
+    await button("Back").click();
     await button("Start").click();
-    await expect(estimate).toHaveAttribute("datetime", "2026-01-01T23:17:50.000Z");
-    await expect(estimate).toHaveText(/2 Jan.*00:17:50/);
-    await expect(page.locator("#workout-total")).toHaveText("18:50");
+    await expect(estimate).toHaveAttribute("datetime", "2026-01-01T23:13:10.000Z");
+    await expect(estimate).toHaveText("00:13");
+    await expect(page.locator("#workout-total")).toHaveText("14:10");
 
     await page.clock.fastForward(60_000);
-    await expect(estimate).toHaveText("00:17:50");
+    await expect(estimate).toHaveText("00:13");
     await button("Pause").click();
     await expect(estimate).toBeHidden();
     await page.clock.fastForward(120_000);
     await button("Resume").click();
-    await expect(estimate).toHaveText("00:19:50");
+    await expect(estimate).toHaveText("00:15");
+    await expect(estimate).toHaveAttribute("datetime", "2026-01-01T23:15:10.000Z");
     await button("Skip interval").click();
-    await expect(estimate).toHaveText("00:19:30");
+    await expect(estimate).toHaveAttribute("datetime", "2026-01-01T23:15:00.000Z");
 
     await page.reload();
-    await expect(estimate).toHaveText("00:19:30");
+    await expect(estimate).toHaveText("00:15");
     await page.clock.fastForward(20 * 60_000);
-    await expect(page.locator("#phase-name")).toHaveText("Complete");
+    await expect(page.getByRole("heading", { name: "Workout complete" })).toBeVisible();
     await expect(estimate).toBeHidden();
   });
 });
@@ -249,7 +305,7 @@ test("catches up after an interruption and protects an active workout when chang
   await expect.poll(() => page.evaluate(() => window.wakeRequests)).toEqual(["screen"]);
 
   await page.evaluate(() => window.setWorkoutHidden(true));
-  await page.clock.fastForward(65_000);
+  await page.clock.fastForward(80_000);
   await page.evaluate(() => window.setWorkoutHidden(false));
   await expect(page.locator("#phase-name")).toHaveText("Rest");
   await expect(page.locator("#phase-time")).toHaveText("00:05");
@@ -257,12 +313,15 @@ test("catches up after an interruption and protects an active workout when chang
 
   await page.getByRole("link", { name: "Tabata", exact: true }).click();
   await expect(start).toBeHidden();
+  await page.getByRole("link", { name: "Stopwatch", exact: true }).click();
+  await expect(start).toBeDisabled();
+  await page.getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("button", { name: "Return to workout" }).click();
   await expect(page.getByRole("heading", { name: "Rounds", exact: true })).toBeVisible();
   await expect(page.locator("#phase-time")).toHaveText("00:05");
 
   await page.clock.fastForward(600_000);
-  await expect(page.locator("#phase-name")).toHaveText("Complete");
+  await expect(page.getByRole("heading", { name: "Workout complete" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.wakeRequests)).toEqual(["screen", "release", "screen", "release"]);
 });
 
@@ -272,7 +331,7 @@ test("records split and total stopwatch times, restores laps after reload, and r
   const time = page.getByRole("timer");
   await button("Edit timer").click();
   for (const name of ["Prepare", "Time lap"]) {
-    await page.getByRole("group", { name, exact: true }).getByLabel("Sec").fill("0");
+    await chooseWheelValue(durationWheel(page, name), 0);
   }
   await button("Save timer").click();
   await expect(button("Lap")).toBeDisabled();
@@ -304,8 +363,33 @@ test("records split and total stopwatch times, restores laps after reload, and r
   await button("Pause").click();
   await expect(time).toHaveText("00:04.00");
   await button("Reset stopwatch").click();
+  const reset = page.getByRole("dialog", { name: "Reset stopwatch?" });
+  await reset.getByRole("button", { name: "Cancel" }).click();
+  await expect(button("Lap history")).toBeVisible();
+  await button("Reset stopwatch").click();
+  await reset.getByRole("button", { name: "Reset stopwatch", exact: true }).click();
   await expect(time).toHaveText("00:00.00");
   await expect(button("Lap history")).toBeHidden();
+});
+
+test("keeps a paused workout while the stopwatch runs and lets the workout resume when it pauses", async ({ page }) => {
+  await openWithClock(page);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await button("Start").click();
+  await page.clock.runFor(2000);
+  await button("Pause").click();
+  await page.getByRole("link", { name: "Stopwatch", exact: true }).click();
+  const returnToWorkout = page.getByRole("button", { name: /Return to workout/ });
+  await expect(returnToWorkout).toContainText("Paused");
+  await button("Start").click();
+  await page.getByRole("link", { name: "Rounds", exact: true }).click();
+  await expect(button("Resume")).toBeDisabled();
+  await expect(button("Return to stopwatch")).toContainText("Running");
+  await button("Return to stopwatch").click();
+  await button("Pause").click();
+  await returnToWorkout.click();
+  await expect(page.locator("#phase-time")).toHaveText("00:08");
+  await expect(button("Resume")).toBeEnabled();
 });
 
 test("counts down before starting the stopwatch and rings at each timed lap", async ({ page }) => {
@@ -314,10 +398,9 @@ test("counts down before starting the stopwatch and rings at each timed lap", as
   const button = (name) => page.getByRole("button", { name, exact: true });
   const time = page.getByRole("timer");
   await button("Edit timer").click();
-  const field = (name) => page.getByRole("group", { name, exact: true }).getByLabel("Sec");
-  await expect(field("Prepare")).toHaveValue("5");
-  await expect(field("Time lap")).toHaveValue("10");
-  await field("Time lap").fill("4");
+  await expect(durationWheel(page, "Prepare")).toHaveAttribute("aria-valuenow", "5");
+  await expect(durationWheel(page, "Time lap")).toHaveAttribute("aria-valuenow", "10");
+  await chooseWheelValue(durationWheel(page, "Time lap"), 4);
   await button("Save as new timer").click();
   await page.getByLabel("Timer name").fill("Timed laps");
   await button("Save timer").click();

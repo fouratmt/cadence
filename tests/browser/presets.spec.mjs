@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures.mjs";
+import { chooseWheelValue, durationWheel, expect, test } from "./fixtures.mjs";
 
 test("creates, renames, loads, copies, and deletes named presets", async ({ page }) => {
   await page.goto("./#more");
@@ -10,8 +10,8 @@ test("creates, renames, loads, copies, and deletes named presets", async ({ page
   await button("New timer").click();
   await page.getByLabel("Mode", { exact: true }).selectOption("tabata");
   await name.fill("  Speed work  ");
-  await page.getByRole("group", { name: "Prepare", exact: true }).getByLabel("Sec").fill("0");
-  await page.getByRole("group", { name: "Work", exact: true }).getByLabel("Sec").fill("15");
+  await chooseWheelValue(durationWheel(page, "Prepare"), 0);
+  await chooseWheelValue(durationWheel(page, "Work"), 15);
   await button("Save timer").click();
   await expect(savedTimer("Speed work")).toBeVisible();
 
@@ -45,27 +45,109 @@ test("creates, renames, loads, copies, and deletes named presets", async ({ page
   await expect(savedTimer("Warmup")).toHaveCount(0);
   await page.getByRole("link", { name: "Tabata", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Tabata", exact: true })).toBeVisible();
-  await expect(page.locator("#phase-time")).toHaveText("00:05");
+  await expect(page.locator("#phase-time")).toHaveText("00:10");
+});
+
+test("chooses a saved timer from Ready and remembers recently selected timers", async ({ page }) => {
+  await page.addInitScript(() => {
+    const config = { prepare: 0, work: 30, rest: 10, rounds: 2, cooldown: 0 };
+    localStorage.setItem("cadence:v1", JSON.stringify({
+      presets: [
+        { id: "hills", name: "Hill repeats", mode: "rounds", config },
+        { id: "gym", name: "Gym intervals", mode: "rounds", config: { ...config, work: 45 } },
+        { id: "tabata", name: "Tabata intervals", mode: "tabata", config },
+      ],
+    }));
+  });
+  await page.goto("./");
+  const chooser = page.getByRole("button", { name: "Choose from saved timers" });
+  const picker = page.getByRole("dialog", { name: "Saved timers" });
+  const choice = (name) => picker.getByRole("button", { name, exact: true });
+
+  await chooser.click();
+  await expect(choice("Tabata intervals")).toHaveCount(0);
+  await choice("Gym intervals").click();
+  await expect(page.getByRole("heading", { name: "Gym intervals" })).toBeVisible();
+  await expect(page.locator("#phase-time")).toHaveText("00:45");
+  await chooser.click();
+  await choice("Default Rounds").click();
+  await chooser.click();
+  await expect(picker.locator("ul button")).toHaveText(["Default Rounds", "Gym intervals", "Hill repeats"]);
+  await expect(choice("Default Rounds")).toHaveAttribute("aria-current", "true");
+  await choice("Cancel").click();
+  await expect(chooser).toBeFocused();
+});
+
+test("guards dirty editor navigation and lets a clean editor close immediately", async ({ page }) => {
+  await page.goto("./");
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const tab = (name) => page.getByRole("link", { name, exact: true });
+  const discard = page.getByRole("dialog", { name: "Discard timer changes?" });
+
+  await button("Edit timer").click();
+  await button("Back").click();
+  await expect(button("Start")).toBeVisible();
+
+  await tab("Tabata").click();
+  await button("Edit timer").click();
+  await chooseWheelValue(durationWheel(page, "Work"), 25);
+  await button("Back").click();
+  await discard.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator("#editor-total")).toHaveText("16:10");
+  await page.evaluate(() => history.back());
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(/#tabata$/);
+  await expect(durationWheel(page, "Work")).toHaveAttribute("aria-valuenow", "25");
+
+  await tab("Rounds").click();
+  await discard.getByRole("button", { name: "Discard changes" }).click();
+  await expect(button("Start")).toBeVisible();
+  await tab("Tabata").click();
+  await expect(page.locator("#workout-total")).toHaveText("14:10");
 });
 
 test("keeps the editor open for invalid work durations and whitespace-only names", async ({ page }) => {
   await page.goto("./#more");
   await page.getByRole("button", { name: "New timer" }).click();
-  const work = page.getByRole("group", { name: "Work", exact: true });
   const save = page.getByRole("button", { name: "Save timer", exact: true });
   await page.getByLabel("Timer name").fill("   ");
   await save.click();
   await expect(page.getByText("Enter a name for this timer.")).toBeVisible();
 
   await page.getByLabel("Timer name").fill("Sprint");
-  await work.getByLabel("Min").fill("0");
+  await chooseWheelValue(durationWheel(page, "Work", "minutes"), 0);
   await save.click();
   await expect(page.getByText("Set Work to at least one second.")).toBeVisible();
   await expect(page.locator("#editor-total")).toHaveText("—");
+  await expect(page.locator("#editor-finish-time")).toBeHidden();
 
-  await work.getByLabel("Sec").fill("1");
+  await chooseWheelValue(durationWheel(page, "Work"), 1);
   await save.click();
   await expect(page.getByRole("button", { name: /^Sprint Rounds/ })).toBeVisible();
+});
+
+test("upgrades inherited defaults while preserving custom timings and starting new timers from factory values", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("cadence:v1", JSON.stringify({
+      baseTimers: {
+        rounds: { prepare: 0, work: 60, rest: 10, rounds: 8, cooldown: 10 },
+        tabata: { prepare: 5, work: 45, rest: 15, rounds: 8, cycles: 3, cycleRest: 30, cooldown: 30 },
+      },
+    }));
+  });
+  await page.goto("./");
+  await expect(page.locator("#workout-total")).toHaveText("10:25");
+  await page.getByRole("link", { name: "Tabata", exact: true }).click();
+  await page.getByRole("button", { name: "Edit timer", exact: true }).click();
+  await expect(durationWheel(page, "Work")).toHaveAttribute("aria-valuenow", "45");
+
+  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "New timer", exact: true }).click();
+  await page.getByLabel("Mode", { exact: true }).selectOption("tabata");
+  await expect(durationWheel(page, "Prepare")).toHaveAttribute("aria-valuenow", "10");
+  await expect(durationWheel(page, "Work")).toHaveAttribute("aria-valuenow", "20");
+  await expect(durationWheel(page, "Rest")).toHaveAttribute("aria-valuenow", "10");
 });
 
 test("restores preferences and uses the chosen time format and colors", async ({ page }) => {
@@ -78,7 +160,7 @@ test("restores preferences and uses the chosen time format and colors", async ({
   await page.getByLabel("Time format").selectOption("compact");
   await page.getByLabel("Sound style").selectOption("Hand chimes");
   await page.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(page.locator("#phase-time")).toHaveText("0:05");
+  await expect(page.locator("#phase-time")).toHaveText("0:10");
   await expect(page.locator("body")).toHaveClass("pale");
 
   await page.reload();

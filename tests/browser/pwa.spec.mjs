@@ -65,7 +65,10 @@ test("reloads a subpath with the server stopped and runs an offline workout", as
     expect((await audio())[0].duration).toBeGreaterThan(.65);
     await button("Back").click();
     await button("Start").click();
-    await expect.poll(async () => (await audio()).length).toBe(2);
+    await expect.poll(async () => (await audio()).length).toBe(3);
+    await button("Skip interval").click();
+    await expect(page.locator("#phase-name")).toHaveText("Work");
+    await expect.poll(async () => (await audio()).at(-1).duration).toBeGreaterThan(.65);
     await button("Skip interval").click();
     await expect(page.locator("#phase-name")).toHaveText("Rest");
     await button("Pause").click();

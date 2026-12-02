@@ -24,6 +24,11 @@ const fieldDetails = {
   timeLap: "Ring at each timed lap. Set to zero to turn it off.",
 };
 const countFields = ["rounds", "cycles"];
+const durationWheelMax = 59;
+const previousIntervalDefaults = {
+  rounds: { prepare: 0, work: 60, rest: 10, rounds: 8, cooldown: 10 },
+  tabata: { prepare: 5, work: 30, rest: 15, rounds: 8, cycles: 3, cycleRest: 30, cooldown: 30 },
+};
 
 function read(storageName, key, previousKey) {
   try {
@@ -52,17 +57,25 @@ function write(storageName, key, data) {
 
 const stored = read("localStorage", storageKey, "sports-timer:v1");
 const settings = { ...DEFAULT_SETTINGS, ...stored.settings };
-const baseTimers = Object.fromEntries(Object.entries(DEFAULT_TIMERS).map(([key, config]) =>
-  [key, validTimer(stored.baseTimers?.[key], key) ? stored.baseTimers[key] : config]
-));
+const baseTimers = Object.fromEntries(Object.entries(DEFAULT_TIMERS).map(([key, config]) => {
+  const saved = stored.baseTimers?.[key];
+  if (!validTimer(saved, key)) return [key, config];
+  const previous = previousIntervalDefaults[key];
+  // Earlier versions stored factory timings alongside explicitly edited timers.
+  const inherited = !stored.intervalDefaultsUpdated && previous &&
+    Object.keys(saved).length === Object.keys(previous).length &&
+    Object.entries(previous).every(([field, value]) => saved[field] === value);
+  return [key, inherited ? config : saved];
+}));
 let presets = Array.isArray(stored.presets) ? stored.presets.filter((preset) =>
   typeof preset?.name === "string" && typeof preset.id === "string" &&
   Object.hasOwn(modeNames, preset.mode) && validTimer(preset.config, preset.mode)
 ) : [];
 const selected = { ...stored.selected };
+let recentPresets = Array.isArray(stored.recentPresets) ? stored.recentPresets.filter((id) => typeof id === "string") : [];
 
 function persist() {
-  if (!write("localStorage", storageKey, { settings, baseTimers, presets, selected })) {
+  if (!write("localStorage", storageKey, { settings, baseTimers, presets, selected, recentPresets, intervalDefaultsUpdated: true })) {
     announce("Device storage is unavailable. Changes will last until this page closes.");
   }
 }
@@ -84,7 +97,9 @@ let editor;
 let editorReturn;
 let settingsReturn;
 let deleteId;
+let pendingConfirmation;
 let intervalTimeout;
+let finishPreviewTimeout;
 let stopwatchAnimation;
 let stopwatchTimeout;
 let lastStopwatchCue = stopwatch.config ? stopwatchFrame(stopwatch.config, elapsedTime(stopwatch)).cueAt : undefined;
@@ -96,9 +111,7 @@ const appleMobile = isAppleMobile();
 const cues = new WorkoutCues({ useMedia: appleMobile });
 const stopwatchCues = new WorkoutCues({ useMedia: appleMobile });
 const screenAwake = new ScreenAwake(drawWakeStatus);
-const finishTimeOptions = { hour: "2-digit", minute: "2-digit", second: "2-digit" };
-const finishTimeFormat = new Intl.DateTimeFormat(undefined, finishTimeOptions);
-const finishDateTimeFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", ...finishTimeOptions });
+const finishTimeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
 function saveSession() {
   const { timeline, ...intervalSnapshot } = interval ?? {};
@@ -136,9 +149,20 @@ function activeInterval() {
   return interval !== null && elapsedTime(interval) < interval.timeline.total;
 }
 
+function intervalRunning() {
+  return interval?.startedAt != null && activeInterval();
+}
+
+if (intervalRunning() && stopwatch.startedAt !== null) {
+  // Preserve both sessions from earlier versions, with the interval in control of cues.
+  stopwatch.elapsed = elapsedTime(stopwatch);
+  stopwatch.startedAt = null;
+  saveSession();
+}
+
 function setMainButton(id, state) {
   const button = byId(id);
-  const icon = state === "Pause" ? "pause" : state === "Restart" ? "reset" : "play";
+  const icon = state === "Pause" ? "pause" : "play";
   const href = `#i-${icon}`;
   if (button.querySelector("use").getAttribute("href") !== href) {
     button.querySelector("use").setAttribute("href", href);
@@ -151,9 +175,12 @@ function setClockSize(element, value) {
   element.classList.toggle("extra-long-time", value.length > 7);
 }
 
-function navigate(nextMode) {
-  if (readMode() !== nextMode) history.pushState(null, "", `#${nextMode}`);
-  setMode(nextMode);
+function navigate(nextMode, afterNavigate) {
+  leaveEditor(() => {
+    if (readMode() !== nextMode) history.pushState(null, "", `#${nextMode}`);
+    setMode(nextMode);
+    afterNavigate?.();
+  });
 }
 
 function setMode(nextMode, focus = true) {
@@ -163,6 +190,7 @@ function setMode(nextMode, focus = true) {
 
 function swapView(next, focus = true) {
   const changed = view !== next;
+  clearTimeout(finishPreviewTimeout);
   view = next;
   for (const name of ["interval", "stopwatch", "laps", "more", "editor", "settings"]) {
     byId(`${name}-view`).hidden = name !== next;
@@ -176,21 +204,24 @@ function swapView(next, focus = true) {
   syncStopwatch();
   if (view === "more") drawPresets();
   if (view === "laps") drawLaps();
+  if (view === "editor") alignDurationWheels();
+  syncEditorUnload();
   if (focus) {
-    byId(`${view}-title`).focus({ preventScroll: true });
+    const title = view === "interval" && !byId("completion-panel").hidden ? "completion-title" : `${view}-title`;
+    byId(title).focus({ preventScroll: true });
     if (changed) byId("main").scrollTop = 0;
   }
 }
 
-function drawRoundTrack(round, total, finished) {
-  const key = `${round}-${total}-${finished}`;
+function drawRoundTrack(round, total) {
+  const key = `${round}-${total}`;
   if (key === lastRoundTrack) return;
   lastRoundTrack = key;
   const whole = Math.min(16, total);
   const current = Math.ceil(round * whole / total);
   byId("round-track").replaceChildren(...Array.from({ length: whole }, (_, index) => {
     const mark = document.createElement("span");
-    if (finished || index + 1 < current) mark.className = "done";
+    if (index + 1 < current) mark.className = "done";
     else if (index + 1 === current) mark.className = "current";
     return mark;
   }));
@@ -204,16 +235,34 @@ function intervalPreview() {
   return { timeline: preview.timeline, name: preset?.name ?? modeNames[mode] };
 }
 
-function drawWorkoutFinish(now, remaining) {
-  byId("workout-finish").hidden = !remaining;
+function drawFinishTime(id, now, remaining, previewing = false) {
+  clearTimeout(finishPreviewTimeout);
+  byId(id).hidden = !remaining;
   if (!remaining) return;
 
   const finish = new Date(now + remaining);
-  const format = finish.toDateString() === new Date(now).toDateString() ? finishTimeFormat : finishDateTimeFormat;
-  const clock = byId("workout-finish-time");
+  const clock = byId(`${id}-time`);
   const dateTime = finish.toISOString();
   if (clock.dateTime !== dateTime) clock.dateTime = dateTime;
-  text("workout-finish-time", format.format(finish));
+  text(clock.id, finishTimeFormat.format(finish));
+  if (previewing && !document.hidden) {
+    const untilNextMinute = 60_000 - finish.getTime() % 60_000;
+    finishPreviewTimeout = setTimeout(() => drawFinishTime(id, Date.now(), remaining, true), untilNextMinute);
+  }
+}
+
+function drawCompletion(workout) {
+  const { timeline, skippedTime, skippedRounds } = workout;
+  const recorded = Number.isFinite(skippedTime) && Number.isInteger(skippedRounds);
+  const rounds = timeline.rounds * timeline.cycles;
+  text("completion-name", workout.name);
+  text("completion-time-label", recorded ? "Elapsed time" : "Planned duration");
+  text("completion-time", time(Math.floor((timeline.total - (recorded ? skippedTime : 0)) / 1000)));
+  text("completion-rounds-label", recorded ? "Rounds completed" : "Rounds scheduled");
+  text("completion-rounds", String(rounds - (recorded ? skippedRounds : 0)));
+  byId("completion-skips").hidden = !recorded;
+  text("completion-skipped", String(skippedRounds ?? 0));
+  byId("repeat-workout").disabled = stopwatch.startedAt !== null;
 }
 
 function drawInterval(now) {
@@ -223,8 +272,19 @@ function drawInterval(now) {
   const { timeline, name } = workout ?? intervalPreview();
   const frame = workoutFrame(timeline, workout ? elapsedTime(workout, now) : 0);
   const running = workout && workout.startedAt !== null;
+  const ready = !workout && !otherActive;
   const finished = frame.kind === "finished";
-  const editable = !workout || finished;
+  const timerConsole = byId("interval-console");
+  const focusCompletion = finished && timerConsole.contains(document.activeElement);
+  byId("completion-panel").hidden = !finished;
+  timerConsole.hidden = finished;
+  byId("interval-view").setAttribute("aria-labelledby", finished ? "completion-title" : "interval-title");
+  if (finished) {
+    clearTimeout(finishPreviewTimeout);
+    drawCompletion(workout);
+    if (focusCompletion) byId("completion-title").focus({ preventScroll: true });
+    return;
+  }
   const phasePanel = byId("phase-panel");
   const phaseTime = byId("phase-time");
   const upcoming = frame.next;
@@ -232,13 +292,14 @@ function drawInterval(now) {
   drawTimerTitle("interval-title", name, mode);
   text("workout-total", time(Math.ceil(frame.totalRemaining / 1000)));
   text("workout-total-label", workout ? "Workout left" : "Workout total");
-  drawWorkoutFinish(now, running ? frame.totalRemaining : 0);
+  drawFinishTime("workout-finish", now, running || ready ? frame.totalRemaining : 0, ready);
   byId("active-workout").hidden = !otherActive;
   byId("interval-detail").hidden = otherActive;
-  byId("edit-timer").hidden = !editable;
+  byId("edit-timer").hidden = Boolean(workout);
+  byId("interval-presets").hidden = !ready || !presets.some((preset) => preset.mode === mode);
   phasePanel.dataset.phase = frame.kind;
   text("phase-name", PHASE_NAMES[frame.kind]);
-  text("phase-status", finished ? "Finished" : running ? "Running" : workout ? "Paused" : "Ready");
+  text("phase-status", running ? "Running" : workout ? "Paused" : "Ready");
   const remaining = time(Math.ceil(frame.remaining / 1000));
   text("phase-time", remaining);
   setClockSize(phaseTime, remaining);
@@ -247,19 +308,18 @@ function drawInterval(now) {
   byId("next-panel").dataset.phase = upcoming?.kind ?? "finished";
   text("next-name", upcoming ? PHASE_NAMES[upcoming.kind] : "Finish");
   text("next-time", upcoming ? time((upcoming.end - upcoming.start) / 1000) : "");
-  text("round-label", finished ? "Rounds done" : "Round");
-  text("round-current", finished ? pad(timeline.rounds) : pad(frame.round || 1));
+  text("round-current", pad(frame.round || 1));
   text("round-total", pad(timeline.rounds));
   byId("cycle-summary").hidden = timeline.cycles === 1;
   text("cycle-progress", `${frame.cycle} / ${timeline.cycles}`);
-  drawRoundTrack(frame.round, timeline.rounds, finished);
+  drawRoundTrack(frame.round, timeline.rounds);
 
-  setMainButton("interval-main", finished ? "Restart" : running ? "Pause" : workout ? "Resume" : "Start");
-  byId("return-workout").hidden = !otherActive;
+  setMainButton("interval-main", running ? "Pause" : workout ? "Resume" : "Start");
   byId("interval-main").hidden = otherActive;
+  byId("interval-main").disabled = stopwatch.startedAt !== null;
   byId("interval-skip").hidden = otherActive;
   byId("interval-reset").hidden = otherActive;
-  byId("interval-skip").disabled = !workout || finished;
+  byId("interval-skip").disabled = !workout;
   byId("interval-reset").disabled = !workout;
 }
 
@@ -290,6 +350,7 @@ function syncInterval(allowCue = false) {
       interval.elapsed = interval.timeline.total;
       interval.startedAt = null;
       saveSession();
+      drawStopwatch();
     } else {
       const seconds = Math.ceil(frame.remaining / 1000);
       const toNextSecond = frame.remaining - (seconds - 1) * 1000;
@@ -305,11 +366,12 @@ function syncInterval(allowCue = false) {
   }
 
   drawInterval(now);
+  if (view === "editor") drawFinishTime("editor-finish", now, editor.total, true);
   syncWake();
 }
 
 function toggleInterval() {
-  if (activeInterval() && interval.mode !== mode) return;
+  if (stopwatch.startedAt !== null || (activeInterval() && interval.mode !== mode)) return;
   const now = Date.now();
 
   if (interval?.mode === mode && interval.startedAt !== null) {
@@ -321,13 +383,8 @@ function toggleInterval() {
     interval.startedAt = now;
   } else {
     const preset = selectedPreset(mode);
-    const config = preset?.config ?? baseTimers[mode];
-    interval = {
-      mode, config, timeline: buildTimeline(config), name: preset?.name ?? modeNames[mode],
-      elapsed: 0, startedAt: now,
-    };
-    cues.prepare(settings);
-    lastIndex = -1;
+    startWorkout(preset?.config ?? baseTimers[mode], preset?.name ?? modeNames[mode], now);
+    return;
   }
 
   saveSession();
@@ -335,12 +392,35 @@ function toggleInterval() {
   syncWake(true);
 }
 
+function startWorkout(config, name, now = Date.now()) {
+  if (stopwatch.startedAt !== null) return;
+  interval = {
+    mode, config, timeline: buildTimeline(config), name,
+    elapsed: 0, startedAt: now, skippedTime: 0, skippedRounds: 0,
+  };
+  cues.prepare(settings);
+  lastIndex = -1;
+  lastCountdownSecond = 0;
+  saveSession();
+  syncInterval(true);
+  syncWake(true);
+}
+
 function skipInterval() {
   if (!activeInterval() || interval.mode !== mode) return;
-  const frame = workoutFrame(interval.timeline, elapsedTime(interval));
+  const now = Date.now();
+  const frame = workoutFrame(interval.timeline, elapsedTime(interval, now));
+  if (frame.kind === "finished") {
+    syncInterval(true);
+    return;
+  }
   const running = interval.startedAt !== null;
+  if (Number.isFinite(interval.skippedTime)) {
+    interval.skippedTime += frame.remaining;
+    if (frame.kind === "work") interval.skippedRounds += 1;
+  }
   interval.elapsed = frame.phaseEnd;
-  interval.startedAt = running ? Date.now() : null;
+  interval.startedAt = running ? now : null;
   if (!running) {
     lastIndex = frame.index + 1;
     lastCountdownSecond = 0;
@@ -381,9 +461,11 @@ function drawStopwatch() {
 
   text("stopwatch-status", running ? "Running" : hasStarted ? "Paused" : "Ready");
   setMainButton("stopwatch-main", running ? "Pause" : hasStarted ? "Resume" : "Start");
+  byId("stopwatch-main").disabled = !running && intervalRunning();
   byId("stopwatch-lap").disabled = !running || preparing;
   byId("stopwatch-reset").disabled = !hasStarted;
   byId("edit-stopwatch").hidden = hasStarted;
+  byId("stopwatch-presets").hidden = hasStarted || !presets.some((preset) => preset.mode === "stopwatch");
   if (running && !document.hidden) stopwatchAnimation = requestAnimationFrame(drawStopwatch);
 }
 
@@ -435,6 +517,7 @@ function drawLaps() {
 
 function toggleStopwatch() {
   if (stopwatch.startedAt === null) {
+    if (intervalRunning()) return;
     if (!stopwatch.config) {
       const preset = selectedPreset("stopwatch");
       stopwatch.config = preset?.config ?? baseTimers.stopwatch;
@@ -473,10 +556,32 @@ function resetStopwatch() {
 }
 
 function timerRunning() {
-  return (interval?.startedAt != null && activeInterval()) || stopwatch.startedAt !== null;
+  return intervalRunning() || stopwatch.startedAt !== null;
+}
+
+function drawActiveTimer() {
+  const button = byId("return-workout");
+  const showingWorkout = view === "interval" && mode === interval?.mode;
+  const showingStopwatch = view === "stopwatch" || view === "laps";
+  const workoutRunning = intervalRunning();
+  let target;
+  if (workoutRunning) target = interval.mode;
+  else if (stopwatch.startedAt !== null) target = "stopwatch";
+  else if (!showingWorkout && activeInterval()) target = interval.mode;
+  else if (!showingStopwatch && stopwatch.config) target = "stopwatch";
+
+  const isStopwatch = target === "stopwatch";
+  button.hidden = !target || (isStopwatch ? showingStopwatch : showingWorkout);
+  if (button.hidden) return;
+  button.dataset.mode = target;
+  button.setAttribute("aria-label", isStopwatch ? "Return to stopwatch" : `Return to workout · ${modeNames[target]}`);
+  byId("return-timer-icon").setAttribute("href", `#i-${target}`);
+  text("return-timer-label", modeNames[target]);
+  text("return-timer-state", (isStopwatch ? stopwatch.startedAt !== null : workoutRunning) ? "Running" : "Paused");
 }
 
 function syncWake(retry = false) {
+  drawActiveTimer();
   screenAwake.update(settings.wake && timerRunning(), retry);
   pwa.refresh();
 }
@@ -528,16 +633,28 @@ function drawWakeStatus(status) {
     : "";
 }
 
+const durationList = byId("duration-list");
+
+function durationWheel(field, unit, label, value) {
+  const options = Array.from({ length: durationWheelMax + 1 }, (_, index) =>
+    `<span aria-hidden="true" data-wheel-value="${index}"${index === value ? ' class="selected"' : ""}>${pad(index)}</span>`
+  ).join("");
+  return `<div class="duration-unit"><span aria-hidden="true">${label}</span>
+    <div class="duration-wheel-frame">
+      <div class="duration-wheel" data-timer-field="${field}" role="spinbutton" tabindex="0"
+        aria-label="${fieldLabels[field]} ${unit}" aria-valuemin="0" aria-valuemax="${durationWheelMax}" aria-valuenow="${value}">${options}</div>
+    </div></div>`;
+}
+
 function renderEditorFields(config) {
-  byId("duration-list").innerHTML = fields[editor.mode].map((field) => {
+  durationList.innerHTML = fields[editor.mode].map((field) => {
     const name = fieldLabels[field];
     const count = countFields.includes(field);
     const value = config[field] ?? (count ? 1 : 0);
     const detail = fieldDetails[field];
     const inputs = count
       ? `<label>Count<input data-timer-field="${field}" type="number" inputmode="numeric" min="1" max="99" value="${value}" required></label>`
-      : `<label>Min<input data-timer-field="${field}" type="number" inputmode="numeric" min="0" max="59" value="${Math.floor(value / 60)}" required></label>
-         <label>Sec<input data-timer-field="${field}" type="number" inputmode="numeric" min="0" max="59" value="${value % 60}" required></label>`;
+      : durationWheel(field, "minutes", "Min", Math.floor(value / 60)) + durationWheel(field, "seconds", "Sec", value % 60);
     return `<div class="duration-row" role="group" aria-labelledby="field-${field}"${detail ? ` aria-describedby="detail-${field}"` : ""}>
       <div><span class="duration-title" id="field-${field}"><span class="phase-dot" data-phase="${field}"></span>${name}</span>
       ${detail ? `<small class="duration-detail" id="detail-${field}">${detail}</small>` : ""}</div>
@@ -546,15 +663,85 @@ function renderEditorFields(config) {
   }).join("");
 }
 
+function wheelValue(wheel) {
+  return Number(wheel.getAttribute("aria-valuenow"));
+}
+
+function alignDurationWheels() {
+  for (const wheel of durationList.querySelectorAll(".duration-wheel")) {
+    moveDurationWheel(wheel, wheelValue(wheel));
+  }
+}
+
+function updateWheelValue(wheel, value) {
+  const previous = wheelValue(wheel);
+  if (value === previous) return;
+  wheel.children[previous].classList.remove("selected");
+  wheel.children[value].classList.add("selected");
+  wheel.setAttribute("aria-valuenow", value);
+  refreshEditor();
+}
+
+function moveDurationWheel(wheel, value) {
+  wheel.scrollTop = value * wheel.firstElementChild.getBoundingClientRect().height;
+  updateWheelValue(wheel, value);
+}
+
 function editorConfig() {
   const config = {};
   for (const field of fields[editor.mode]) {
-    const inputs = byId("duration-list").querySelectorAll(`[data-timer-field="${field}"]`);
-    if (Array.from(inputs).some((input) => !input.validity.valid)) return null;
-    const amount = inputs[0].valueAsNumber;
-    config[field] = countFields.includes(field) ? amount : amount * 60 + inputs[1].valueAsNumber;
+    const [first, second] = durationList.querySelectorAll(`[data-timer-field="${field}"]`);
+    if (countFields.includes(field)) {
+      if (!first.validity.valid) return null;
+      config[field] = first.valueAsNumber;
+    } else {
+      config[field] = wheelValue(first) * 60 + wheelValue(second);
+    }
   }
   return config;
+}
+
+function editorSnapshot() {
+  return JSON.stringify([editor.kind, editor.mode, byId("preset-name").value, editorConfig()]);
+}
+
+function hasUnsavedEditor() {
+  const editorOpen = view === "editor" || (view === "settings" && settingsReturn === "editor");
+  return editorOpen && editor.initial !== editorSnapshot();
+}
+
+function preventEditorUnload(event) {
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+function syncEditorUnload() {
+  if (hasUnsavedEditor()) window.addEventListener("beforeunload", preventEditorUnload);
+  else window.removeEventListener("beforeunload", preventEditorUnload);
+}
+
+function askConfirmation({ title, description, label, action, cancel, destructive = true }) {
+  const dialog = byId("confirm-dialog");
+  if (dialog.open) return;
+  pendingConfirmation = { action, cancel };
+  text("confirm-title", title);
+  text("confirm-description", description);
+  text("confirm-action", label);
+  byId("confirm-action").className = `button ${destructive ? "button-danger" : "button-primary"}`;
+  dialog.returnValue = "";
+  dialog.showModal();
+}
+
+function leaveEditor(action, cancel) {
+  if (!hasUnsavedEditor()) {
+    action();
+    return;
+  }
+  askConfirmation({
+    title: "Discard timer changes?",
+    description: "Your changes to this timer will be lost.",
+    label: "Discard changes", action, cancel,
+  });
 }
 
 function refreshEditor() {
@@ -569,7 +756,10 @@ function refreshEditor() {
   const isStopwatch = editor.mode === "stopwatch";
   byId("editor-total-wrap").hidden = isStopwatch;
   const config = editorConfig();
-  text("editor-total", !isStopwatch && validTimer(config, editor.mode) ? time(buildTimeline(config).total / 1000) : "—");
+  editor.total = !isStopwatch && validTimer(config, editor.mode) ? buildTimeline(config).total : 0;
+  text("editor-total", editor.total ? time(editor.total / 1000) : "—");
+  if (view === "editor") drawFinishTime("editor-finish", Date.now(), editor.total, true);
+  syncEditorUnload();
 }
 
 function openEditor(kind, preset) {
@@ -578,7 +768,9 @@ function openEditor(kind, preset) {
   editor = { kind, mode: editorMode, id: preset?.id };
   byId("preset-name").value = preset?.name ?? "";
   byId("preset-mode").value = editorMode;
-  renderEditorFields(preset?.config ?? baseTimers[editorMode]);
+  const config = kind === "new" ? DEFAULT_TIMERS[editorMode] : baseTimers[editorMode];
+  renderEditorFields(preset?.config ?? config);
+  editor.initial = editorSnapshot();
   refreshEditor();
   swapView("editor");
 }
@@ -601,16 +793,19 @@ function readEditorConfig() {
 
 function saveAs() {
   if (!readEditorConfig()) return;
+  const dirty = hasUnsavedEditor();
   const input = byId("preset-name");
   input.value = editor.kind === "preset" ? `${input.value.slice(0, 43)} copy` : "";
-  editor = { kind: "copy", mode: editor.mode };
+  editor.kind = "copy";
+  delete editor.id;
+  if (!dirty) editor.initial = editorSnapshot();
   refreshEditor();
   input.focus();
   input.select();
 }
 
 function closeEditor() {
-  swapView(editorReturn);
+  leaveEditor(() => swapView(editorReturn));
 }
 
 function saveTimer(event) {
@@ -634,14 +829,50 @@ function saveTimer(event) {
     if (id) presets = presets.map((item) => item.id === id ? preset : item);
     else presets.push(preset);
     if (editorReturn === "interval" || editorReturn === "stopwatch") {
-      selected[editorMode] = key;
+      selectPreset(editorMode, key);
       if (interval?.mode === editorMode && !activeInterval()) resetInterval();
     }
   }
 
   announce("Timer saved.");
   persist();
-  closeEditor();
+  swapView(editorReturn);
+}
+
+function selectPreset(timerMode, id) {
+  if (!id) {
+    delete selected[timerMode];
+    return;
+  }
+  selected[timerMode] = id;
+  recentPresets = [id, ...recentPresets.filter((recentId) => recentId !== id)];
+}
+
+function choosePreset(trigger) {
+  const choices = new Map(presets.filter((preset) => preset.mode === mode).map((preset) => [preset.id, preset]));
+  const ids = new Set([selected[mode], ...recentPresets, ...choices.keys()]);
+  const defaultChoice = { mode, name: `Default ${modeNames[mode]}`, config: baseTimers[mode] };
+  const current = selectedPreset(mode)?.id;
+  const list = [defaultChoice, ...Array.from(ids, (id) => choices.get(id)).filter(Boolean)];
+  byId("preset-choices").replaceChildren(...list.map((preset) => {
+    const row = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "preset-open";
+    button.textContent = preset.name;
+    if (preset.id === current) button.setAttribute("aria-current", "true");
+    if (preset.id) {
+      row.dataset.preset = preset.id;
+      button.dataset.action = "open-preset";
+    } else {
+      button.dataset.action = "load-default";
+      button.dataset.defaultMode = mode;
+    }
+    row.append(button);
+    return row;
+  }));
+  trigger.focus({ preventScroll: true });
+  byId("preset-picker").showModal();
 }
 
 function makePresetRow(preset) {
@@ -681,18 +912,19 @@ function drawPresets() {
 
 function loadPreset(preset) {
   const isStopwatch = preset.mode === "stopwatch";
-  if (isStopwatch && stopwatch.config) {
-    navigate("stopwatch");
-    announce("Reset the stopwatch before loading a different timer.");
+  if (isStopwatch ? stopwatch.config : activeInterval()) {
+    const target = isStopwatch ? "stopwatch" : interval.mode;
+    const label = isStopwatch ? "stopwatch" : "workout";
+    askConfirmation({
+      title: isStopwatch ? "Stopwatch in progress" : "Workout in progress",
+      description: isStopwatch ? "Reset the current stopwatch before loading another timer."
+        : "Finish or reset the current workout before loading another timer.",
+      label: `Return to ${label}`, action: () => navigate(target), destructive: false,
+    });
     return;
   }
-  if (!isStopwatch && activeInterval()) {
-    navigate(interval.mode);
-    announce("Reset the active workout before loading a different timer.");
-    return;
-  }
-  if (preset.id) selected[preset.mode] = preset.id;
-  else delete selected[preset.mode];
+  if (byId("preset-picker").open) byId("preset-picker").close();
+  selectPreset(preset.mode, preset.id);
   if (!isStopwatch) resetInterval();
   persist();
   navigate(preset.mode);
@@ -708,6 +940,7 @@ function confirmDeletion(preset) {
 
 function deletePreset() {
   presets = presets.filter((preset) => preset.id !== deleteId);
+  recentPresets = recentPresets.filter((id) => id !== deleteId);
   for (const key of Object.keys(modeNames)) {
     if (selected[key] === deleteId) delete selected[key];
   }
@@ -759,13 +992,34 @@ const actions = {
     const preset = selectedPreset(mode);
     openEditor(preset ? "preset" : "base", preset);
   },
-  "return-workout": () => navigate(interval.mode),
+  "return-workout": (button) => navigate(button.dataset.mode),
+  "choose-preset": choosePreset,
   "interval-main": toggleInterval,
-  "interval-reset": resetInterval,
+  "interval-reset": () => askConfirmation({
+    title: "Reset workout?", description: "Your current workout progress will be cleared.",
+    label: "Reset workout", action: () => {
+      resetInterval();
+      byId("interval-main").focus({ preventScroll: true });
+    },
+  }),
   "interval-skip": skipInterval,
+  "repeat-workout": () => {
+    startWorkout(interval.config, interval.name);
+    byId("interval-main").focus({ preventScroll: true });
+  },
+  "done-workout": () => {
+    resetInterval();
+    byId("interval-title").focus({ preventScroll: true });
+  },
   "stopwatch-main": toggleStopwatch,
   "stopwatch-lap": addLap,
-  "stopwatch-reset": resetStopwatch,
+  "stopwatch-reset": () => askConfirmation({
+    title: "Reset stopwatch?", description: "Elapsed time and recorded laps will be cleared.",
+    label: "Reset stopwatch", action: () => {
+      resetStopwatch();
+      byId("stopwatch-main").focus({ preventScroll: true });
+    },
+  }),
   "show-laps": () => swapView("laps"),
   "close-laps": () => {
     swapView("stopwatch");
@@ -809,17 +1063,52 @@ document.addEventListener("click", (event) => {
 byId("delete-dialog").addEventListener("close", (event) => {
   if (event.target.returnValue === "delete") deletePreset();
 });
+byId("confirm-dialog").addEventListener("close", (event) => {
+  const confirmation = pendingConfirmation;
+  pendingConfirmation = undefined;
+  if (event.target.returnValue === "confirm") confirmation.action();
+  else confirmation.cancel?.();
+});
 byId("timer-form").addEventListener("submit", saveTimer);
-byId("duration-list").addEventListener("input", refreshEditor);
+byId("preset-name").addEventListener("input", syncEditorUnload);
+durationList.addEventListener("input", refreshEditor);
+durationList.addEventListener("scroll", ({ target }) => {
+  if (!target.matches(".duration-wheel")) return;
+  const step = target.firstElementChild.getBoundingClientRect().height;
+  if (!step) return;
+  const value = Math.max(0, Math.min(durationWheelMax, Math.round(target.scrollTop / step)));
+  updateWheelValue(target, value);
+}, true);
+durationList.addEventListener("click", ({ target }) => {
+  if (!target.matches("[data-wheel-value]")) return;
+  const wheel = target.parentElement;
+  wheel.focus({ preventScroll: true });
+  moveDurationWheel(wheel, Number(target.dataset.wheelValue));
+});
+durationList.addEventListener("keydown", (event) => {
+  const wheel = event.target;
+  if (!wheel.matches(".duration-wheel")) return;
+  const current = wheelValue(wheel);
+  const values = {
+    ArrowUp: current + 1, ArrowDown: current - 1, PageUp: current + 10, PageDown: current - 10,
+    Home: 0, End: durationWheelMax,
+  };
+  if (!Object.hasOwn(values, event.key)) return;
+  event.preventDefault();
+  moveDurationWheel(wheel, Math.max(0, Math.min(durationWheelMax, values[event.key])));
+});
 byId("preset-mode").addEventListener("change", (event) => {
   editor.mode = event.target.value;
-  renderEditorFields(baseTimers[editor.mode]);
+  renderEditorFields(DEFAULT_TIMERS[editor.mode]);
+  alignDurationWheels();
   refreshEditor();
 });
 settingsForm.addEventListener("input", changeSetting);
 settingsForm.addEventListener("submit", (event) => event.preventDefault());
 
-window.addEventListener("hashchange", () => setMode(readMode()));
+window.addEventListener("hashchange", (event) => {
+  leaveEditor(() => setMode(readMode()), () => history.pushState(null, "", event.oldURL));
+});
 const syncVisibility = () => {
   if (document.hidden) {
     cues.interrupt();
@@ -835,11 +1124,10 @@ followVisualViewport();
 
 const pwa = setupPwa({
   canReload: () => !timerRunning() && view !== "editor" && !(view === "settings" && settingsReturn === "editor"),
-  openInstallGuide: () => {
-    navigate("more");
+  openInstallGuide: () => navigate("more", () => {
     byId("install-title").focus({ preventScroll: true });
     byId("install-guide").scrollIntoView({ block: "nearest" });
-  },
+  }),
   announce,
 });
 

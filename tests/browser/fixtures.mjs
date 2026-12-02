@@ -48,4 +48,15 @@ export async function trackScheduledAudio(page) {
   return () => page.evaluate(() => window.scheduledAudio);
 }
 
+export function durationWheel(page, phase, unit = "seconds") {
+  return page.getByRole("spinbutton", { name: `${phase} ${unit}`, exact: true });
+}
+
+export async function chooseWheelValue(wheel, value) {
+  await wheel.evaluate((element, value) => {
+    element.scrollTop = element.children[value].offsetTop - element.firstElementChild.offsetTop;
+  }, value);
+  await expect(wheel).toHaveAttribute("aria-valuenow", String(value));
+}
+
 export { expect };

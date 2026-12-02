@@ -1,6 +1,6 @@
 export const DEFAULT_TIMERS = {
-  rounds: { prepare: 0, work: 60, rest: 10, rounds: 8, cooldown: 10 },
-  tabata: { prepare: 5, work: 30, rest: 15, rounds: 8, cycles: 3, cycleRest: 30, cooldown: 30 },
+  rounds: { prepare: 10, work: 60, rest: 15, rounds: 8, cooldown: 30 },
+  tabata: { prepare: 10, work: 20, rest: 10, rounds: 8, cycles: 3, cycleRest: 60, cooldown: 30 },
   stopwatch: { prepare: 5, timeLap: 10 },
 };
 

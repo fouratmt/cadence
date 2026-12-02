@@ -96,6 +96,9 @@ const appleMobile = isAppleMobile();
 const cues = new WorkoutCues({ useMedia: appleMobile });
 const stopwatchCues = new WorkoutCues({ useMedia: appleMobile });
 const screenAwake = new ScreenAwake(drawWakeStatus);
+const finishTimeOptions = { hour: "2-digit", minute: "2-digit", second: "2-digit" };
+const finishTimeFormat = new Intl.DateTimeFormat(undefined, finishTimeOptions);
+const finishDateTimeFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", ...finishTimeOptions });
 
 function saveSession() {
   const { timeline, ...intervalSnapshot } = interval ?? {};
@@ -201,6 +204,18 @@ function intervalPreview() {
   return { timeline: preview.timeline, name: preset?.name ?? modeNames[mode] };
 }
 
+function drawWorkoutFinish(now, remaining) {
+  byId("workout-finish").hidden = !remaining;
+  if (!remaining) return;
+
+  const finish = new Date(now + remaining);
+  const format = finish.toDateString() === new Date(now).toDateString() ? finishTimeFormat : finishDateTimeFormat;
+  const clock = byId("workout-finish-time");
+  const dateTime = finish.toISOString();
+  if (clock.dateTime !== dateTime) clock.dateTime = dateTime;
+  text("workout-finish-time", format.format(finish));
+}
+
 function drawInterval(now) {
   if (view !== "interval") return;
   const workout = interval?.mode === mode ? interval : null;
@@ -217,6 +232,7 @@ function drawInterval(now) {
   drawTimerTitle("interval-title", name, mode);
   text("workout-total", time(Math.ceil(frame.totalRemaining / 1000)));
   text("workout-total-label", workout ? "Workout left" : "Workout total");
+  drawWorkoutFinish(now, running ? frame.totalRemaining : 0);
   byId("active-workout").hidden = !otherActive;
   byId("interval-detail").hidden = otherActive;
   byId("edit-timer").hidden = !editable;
@@ -469,11 +485,16 @@ function followVisualViewport() {
   const viewport = window.visualViewport;
   if (!viewport) return;
   const shell = document.querySelector(".app-shell");
-  const appleHomeScreen = isAppleMobile() && (navigator.standalone || matchMedia("(display-mode: standalone)").matches);
+  const appleHomeScreen = appleMobile && (navigator.standalone || matchMedia("(display-mode: standalone)").matches);
+  let resizeQueued = false;
+
   function resizeShell() {
+    resizeQueued = false;
     // The Home Screen window can report a short visual viewport even with no keyboard.
     const editing = document.activeElement?.matches('input[type="text"], input[type="number"]');
-    if (viewport.scale !== 1 || !viewport.height || (appleHomeScreen && !editing)) {
+    // On rotation, a visual viewport event can still report the old orientation's dimensions.
+    const matchesLayout = Math.abs(viewport.width - document.documentElement.clientWidth) <= 1;
+    if (!matchesLayout || viewport.scale !== 1 || !viewport.height || (appleHomeScreen && !editing)) {
       shell.style.removeProperty("--viewport-height");
       shell.style.removeProperty("--viewport-top");
       return;
@@ -481,11 +502,21 @@ function followVisualViewport() {
     shell.style.setProperty("--viewport-height", `${viewport.height}px`);
     shell.style.setProperty("--viewport-top", `${Math.max(0, viewport.offsetTop)}px`);
   }
-  viewport.addEventListener("resize", resizeShell);
-  viewport.addEventListener("scroll", resizeShell);
-  window.addEventListener("resize", resizeShell);
-  window.addEventListener("pageshow", resizeShell);
-  if (appleHomeScreen) shell.addEventListener("focusout", () => queueMicrotask(resizeShell));
+
+  function scheduleResize() {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(resizeShell);
+  }
+
+  viewport.addEventListener("resize", scheduleResize);
+  viewport.addEventListener("scroll", scheduleResize);
+  window.addEventListener("resize", scheduleResize);
+  window.addEventListener("pageshow", scheduleResize);
+  if (appleHomeScreen) {
+    shell.addEventListener("focusin", scheduleResize);
+    shell.addEventListener("focusout", scheduleResize);
+  }
   resizeShell();
 }
 

@@ -190,6 +190,41 @@ test("saves Tabata cycles and starts a new round after cycle recovery", async ({
   await expect(page.locator("#phase-name")).toHaveText("Complete");
 });
 
+test.describe("workout finish estimate", () => {
+  test.use({ locale: "en-GB", timezoneId: "Europe/Paris" });
+
+  test("shows the finish time across midnight and updates it after a pause or skip", async ({ page }) => {
+    const start = new Date("2026-01-01T22:59:00Z");
+    await page.clock.install({ time: start.getTime() - 60_000 });
+    await page.clock.pauseAt(start);
+    await page.goto("./#tabata");
+
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const estimate = page.locator("#workout-finish-time");
+    await expect(estimate).toBeHidden();
+    await button("Start").click();
+    await expect(estimate).toHaveAttribute("datetime", "2026-01-01T23:17:50.000Z");
+    await expect(estimate).toHaveText(/2 Jan.*00:17:50/);
+    await expect(page.locator("#workout-total")).toHaveText("18:50");
+
+    await page.clock.fastForward(60_000);
+    await expect(estimate).toHaveText("00:17:50");
+    await button("Pause").click();
+    await expect(estimate).toBeHidden();
+    await page.clock.fastForward(120_000);
+    await button("Resume").click();
+    await expect(estimate).toHaveText("00:19:50");
+    await button("Skip interval").click();
+    await expect(estimate).toHaveText("00:19:30");
+
+    await page.reload();
+    await expect(estimate).toHaveText("00:19:30");
+    await page.clock.fastForward(20 * 60_000);
+    await expect(page.locator("#phase-name")).toHaveText("Complete");
+    await expect(estimate).toBeHidden();
+  });
+});
+
 test("catches up after an interruption and protects an active workout when changing modes", async ({ page }) => {
   await page.addInitScript(() => {
     let hidden = false;

@@ -310,7 +310,12 @@ body.pale {
 .interval-time.long-time { --clock-width: 38cqi; }
 .interval-time.extra-long-time { --clock-width: 32cqi; }
 .phase-bottom { display: grid; gap: 6px; }
-.workout-summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.workout-summary, .workout-duration { display: flex; justify-content: space-between; gap: 8px; }
+.workout-duration { flex: 1; align-items: baseline; }
+.workout-summary:has(#workout-finish:not([hidden])) .workout-duration,
+.workout-finish { display: grid; align-content: start; gap: 4px; }
+.workout-finish { text-align: end; }
+#workout-finish-time { font-size: 1rem; line-height: 1.15; font-weight: 750; font-variant-numeric: tabular-nums; }
 #workout-total { font: 400 clamp(1.5rem, 5cqi, 2.25rem)/.9 var(--countdown); white-space: nowrap; }
 .phase-detail { font-size: .8125rem; font-weight: 650; }
 .phase-track { height: 5px; border-radius: 3px; background: color-mix(in srgb, currentColor 22%, transparent); overflow: hidden; }
@@ -561,6 +566,7 @@ dialog::backdrop { background: rgb(0 0 0 / .7); }
   .next-panel, .round-panel { padding: 7px 8px; }
   .next-name, .round-count { font-size: 1.35rem; }
   .round-panel .label, .next-panel .label, .cycle-summary { font-size: .68rem; }
+  .workout-summary .label { font-size: .75rem; }
   .laps-panel { padding-block: 7px; }
   .laps-panel h2 { font-size: 1.45rem; }
 }
@@ -594,6 +600,7 @@ dialog::backdrop { background: rgb(0 0 0 / .7); }
   .round-panel { gap: 4px; justify-content: center; }
   .round-count { font-size: 1.5rem; }
   .round-panel .label, .next-panel .label, .cycle-summary { font-size: .68rem; }
+  .workout-summary .label { font-size: .75rem; }
   .laps-panel { flex-direction: column; align-items: start; justify-content: center; }
   .laps-panel h2 { font-size: 1.5rem; }
   .pwa-notice-copy p { display: none; }

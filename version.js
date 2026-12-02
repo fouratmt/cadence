@@ -1,1 +1,1 @@
-globalThis.CADENCE_VERSION = "1.4.7";
+globalThis.CADENCE_VERSION = "1.5.0";

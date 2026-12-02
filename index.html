@@ -98,7 +98,10 @@
             </div>
             <div class="clock-well"><div id="phase-time" class="phase-time interval-time" role="timer">01:00</div></div>
             <div class="phase-bottom">
-              <p class="workout-summary" id="interval-detail"><span class="label" id="workout-total-label">Workout total</span><span id="workout-total">09:20</span></p>
+              <div class="workout-summary" id="interval-detail">
+                <p class="workout-duration"><span class="label" id="workout-total-label">Workout total</span><span id="workout-total">09:20</span></p>
+                <p class="workout-finish" id="workout-finish" hidden><span class="label">Est. finish</span><time id="workout-finish-time"></time></p>
+              </div>
               <p class="phase-detail" id="active-workout" hidden>Workout in progress</p>
               <div class="phase-track" aria-hidden="true"><span id="phase-fill"></span></div>
             </div>

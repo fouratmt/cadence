@@ -150,7 +150,7 @@ test("pins the header and mode bar as settings and lap history scroll", async ({
 test("anchors mobile navigation to the visible viewport as browser chrome moves", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {
-    const viewport = Object.assign(new EventTarget(), { height: 670, offsetTop: 22, scale: 1 });
+    const viewport = Object.assign(new EventTarget(), { width: 390, height: 670, offsetTop: 22, scale: 1 });
     Object.defineProperty(window, "visualViewport", { value: viewport });
     Object.defineProperty(navigator, "standalone", { value: true });
   });
@@ -173,7 +173,40 @@ test("anchors mobile navigation to the visible viewport as browser chrome moves"
     Object.assign(window.visualViewport, { height: 824, offsetTop: 0 });
     window.visualViewport.dispatchEvent(new Event("resize"));
   });
-  expect(await edges()).toEqual({ header: 0, footer: 824, pageScroll: 0 });
+  await expect.poll(edges).toEqual({ header: 0, footer: 824, pageScroll: 0 });
+});
+
+test("keeps a running timer usable when the visual viewport lags behind rotation", async ({ page }) => {
+  await page.addInitScript(() => {
+    const viewport = Object.assign(new EventTarget(), { width: 390, height: 812, offsetTop: 0, scale: 1 });
+    Object.defineProperty(window, "visualViewport", { value: viewport });
+    Object.defineProperty(navigator, "standalone", { value: true });
+    localStorage.setItem("cadence:v1", JSON.stringify({ settings: { sound: false, wake: false } }));
+  });
+  await page.goto("./");
+  const shellHeight = () => page.locator(".app-shell").evaluate((shell) => shell.getBoundingClientRect().height);
+  const setVisualViewport = (width, height) => page.evaluate(([width, height]) => {
+    Object.assign(window.visualViewport, { width, height });
+    window.visualViewport.dispatchEvent(new Event("resize"));
+  }, [width, height]);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await button("Start").click();
+
+  await page.setViewportSize({ width: 844, height: 390 });
+  await setVisualViewport(844, 330);
+  await expect.poll(shellHeight).toBe(330);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(shellHeight).toBe(844);
+  const countdown = page.locator("#phase-time");
+  await expect(countdown).not.toHaveText(await countdown.textContent());
+  await button("Pause").click();
+  await expect(button("Resume")).toBeVisible();
+
+  await setVisualViewport(390, 812);
+  await expect.poll(shellHeight).toBe(812);
+  await button("Resume").click();
+  await expect(button("Pause")).toBeVisible();
 });
 
 test("fills the iPhone Home Screen window and makes room for the editor keyboard", async ({ page }) => {
@@ -181,7 +214,7 @@ test("fills the iPhone Home Screen window and makes room for the editor keyboard
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (iPhone) AppleWebKit Safari" });
     Object.defineProperty(navigator, "standalone", { value: true });
-    const viewport = Object.assign(new EventTarget(), { height: 873, offsetTop: 0, scale: 1 });
+    const viewport = Object.assign(new EventTarget(), { width: 430, height: 873, offsetTop: 0, scale: 1 });
     Object.defineProperty(window, "visualViewport", { value: viewport });
   });
   await page.goto("./");
@@ -203,10 +236,18 @@ test("fills the iPhone Home Screen window and makes room for the editor keyboard
     window.visualViewport.height = 540;
     window.visualViewport.dispatchEvent(new Event("resize"));
   });
-  expect(await footerEdge()).toBe(540);
+  await expect.poll(footerEdge).toBe(540);
 
   await seconds.blur();
   await expect.poll(footerEdge).toBe(932);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+
+  await page.setViewportSize({ width: 932, height: 430 });
+  await expect.poll(() => page.locator(".app-shell").evaluate((shell) => shell.getBoundingClientRect().height)).toBe(430);
+  await page.setViewportSize({ width: 430, height: 932 });
+  await expect.poll(footerEdge).toBe(932);
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
 });
 
 test("supports keyboard navigation and marks the active timer mode", async ({ page }) => {

@@ -218,12 +218,16 @@ test("fills the iPhone Home Screen window and makes room for the editor keyboard
     Object.defineProperty(window, "visualViewport", { value: viewport });
   });
   await page.goto("./");
-  await page.addStyleTag({ content: ".app-shell { --safe-bottom: 34px; }" });
+  await page.addStyleTag({ content: `
+    .app-shell { --safe-top: 59px; --safe-bottom: 34px; }
+    /* Simulate a fixed-position containing block ending one status bar above the viewport edge. */
+    body { transform: translateZ(0); block-size: calc(100dvh - 59px); overflow: visible; }
+  ` });
 
   const header = page.locator(".masthead");
   const modeBar = page.getByRole("navigation", { name: "Timer modes" });
   const footerEdge = () => modeBar.evaluate((bar) => Math.round(bar.getBoundingClientRect().bottom));
-  expect((await header.boundingBox()).height).toBe(52);
+  expect((await header.boundingBox()).height).toBe(111);
   expect(await footerEdge()).toBe(932);
   const tab = await modeBar.getByRole("link", { name: "Rounds" }).boundingBox();
   expect(tab.height).toBeGreaterThanOrEqual(44);
@@ -234,7 +238,7 @@ test("fills the iPhone Home Screen window and makes room for the editor keyboard
   const timerName = page.getByLabel("Timer name");
   await expect(timerName).toBeFocused();
   await page.evaluate(() => {
-    window.visualViewport.height = 540;
+    Object.assign(window.visualViewport, { height: 518, offsetTop: 22 });
     window.visualViewport.dispatchEvent(new Event("resize"));
   });
   await expect.poll(footerEdge).toBe(540);

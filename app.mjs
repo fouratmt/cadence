@@ -587,10 +587,11 @@ function syncWake(retry = false) {
 }
 
 function followVisualViewport() {
-  const viewport = window.visualViewport;
-  if (!viewport) return;
   const shell = document.querySelector(".app-shell");
   const appleHomeScreen = appleMobile && (navigator.standalone || matchMedia("(display-mode: standalone)").matches);
+  if (appleHomeScreen) shell.classList.add("apple-home-screen");
+  const viewport = window.visualViewport;
+  if (!viewport) return;
   let resizeQueued = false;
 
   function resizeShell() {

@@ -96,6 +96,13 @@ h1:focus { outline: none; }
   overflow: hidden;
 }
 
+/* In iOS Home Screen apps, the fixed-position bottom edge can sit above the viewport edge. */
+.app-shell.apple-home-screen {
+  position: relative;
+  inset: var(--viewport-top, 0px) auto auto;
+  block-size: var(--viewport-height, 100dvh);
+}
+
 .app-top, .tab-bar { flex: none; }
 .masthead, .pwa-notice, .tab-bar {
   margin-inline: var(--inset-start) var(--inset-end);

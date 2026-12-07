@@ -27,6 +27,15 @@ check:
 test:
     npm test
 
+# Rehearse GitHub Actions locally with the staged Pages site.
+[positional-arguments]
+ci *args: lint-workflows
+    sh scripts/test-ci.sh "$@"
+
+# Check GitHub Actions YAML, expressions, and inline scripts.
+lint-workflows:
+    actionlint
+
 # Run fast unit and service worker contract tests.
 test-unit:
     npm run test:unit

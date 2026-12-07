@@ -24,40 +24,27 @@ jobs:
         browser: [chromium, firefox, webkit]
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run test:unit
+      - name: Check GitHub Actions workflows
         if: matrix.browser == 'chromium'
-      - name: Install Chromium headless shell
-        if: matrix.browser == 'chromium'
-        run: npx playwright install --with-deps --only-shell chromium
-      - name: Install Firefox
-        if: matrix.browser == 'firefox'
-        run: npx playwright install --with-deps firefox
-      - run: npm run test:browser -- --project="${{ matrix.browser }}" --reporter=dot
-        if: matrix.browser != 'webkit'
-      - name: Pull the Playwright image for WebKit
-        if: matrix.browser == 'webkit'
-        id: webkit-image
-        run: |
-          version=$(node -p 'require("@playwright/test/package.json").version')
-          image="mcr.microsoft.com/playwright:v${version}-resolute"
-          docker pull "$image"
-          printf 'ref=%s\n' "$image" >> "$GITHUB_OUTPUT"
-      - name: Test WebKit
-        if: matrix.browser == 'webkit'
+        uses: docker://rhysd/actionlint:1.7.12
+      - name: Test the staged site
         env:
-          PLAYWRIGHT_IMAGE: ${{ steps.webkit-image.outputs.ref }}
+          BROWSER: ${{ matrix.browser }}
         run: |
-          docker run --rm --init \
-            --user "$(id -u):$(id -g)" \
-            --env CI=true --env HOME=/tmp \
-            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace" \
-            --workdir /workspace "$PLAYWRIGHT_IMAGE" \
-            npm run test:browser -- --project=webkit --reporter=dot
+          version=$(node -p 'require("./package-lock.json").packages["node_modules/@playwright/test"].version')
+          image="mcr.microsoft.com/playwright:v${version}-resolute"
+          mkdir -p test-results
+          docker run --rm --init --ipc=host \
+            --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --env CADENCE_CI_BROWSERS_PREINSTALLED=1 --env CADENCE_CI_RESULTS_DIR=/results \
+            --mount "type=bind,source=$PWD,target=/source,readonly" \
+            --mount "type=bind,source=$PWD/test-results,target=/results" \
+            --workdir /source "$image" sh scripts/test-ci.sh "$BROWSER"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -83,10 +70,7 @@ jobs:
           persist-credentials: false
       - uses: actions/configure-pages@v5
       - name: Stage static site
-        run: |
-          site_dir="$RUNNER_TEMP/pages"
-          mkdir -p "$site_dir"
-          cp -R index.html styles.css app.mjs timer.mjs cues.mjs pwa.mjs version.js sw.js manifest.webmanifest assets "$site_dir/"
+        run: sh scripts/stage-site.sh "$RUNNER_TEMP/pages"
       - uses: actions/upload-pages-artifact@v4
         with:
           path: ${{ runner.temp }}/pages

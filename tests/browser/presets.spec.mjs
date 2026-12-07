@@ -92,11 +92,16 @@ test("guards dirty editor navigation and lets a clean editor close immediately",
   await button("Edit timer").click();
   await chooseWheelValue(durationWheel(page, "Work"), 25);
   await button("Back").click();
+  // Reopen before the browser dispatches the first dialog's close event.
+  await discard.evaluate((dialog) => {
+    dialog.querySelector('button[value="cancel"]').click();
+    document.querySelector('[data-action="close-editor"]').click();
+  });
   await discard.getByRole("button", { name: "Cancel" }).click();
   await expect(page.locator("#editor-total")).toHaveText("16:10");
   await page.evaluate(() => history.back());
   await expect(discard).toBeVisible();
-  await discard.getByRole("button", { name: "Cancel" }).click();
+  await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/#tabata$/);
   await expect(durationWheel(page, "Work")).toHaveAttribute("aria-valuenow", "25");
 

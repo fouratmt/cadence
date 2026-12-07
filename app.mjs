@@ -729,8 +729,16 @@ function askConfirmation({ title, description, label, action, cancel, destructiv
   text("confirm-description", description);
   text("confirm-action", label);
   byId("confirm-action").className = `button ${destructive ? "button-danger" : "button-primary"}`;
-  dialog.returnValue = "";
   dialog.showModal();
+}
+
+function finishConfirmation(event) {
+  event.preventDefault();
+  const confirmation = pendingConfirmation;
+  pendingConfirmation = undefined;
+  event.currentTarget.close();
+  if (event.submitter?.value === "confirm") confirmation.action();
+  else confirmation.cancel?.();
 }
 
 function leaveEditor(action, cancel) {
@@ -1064,12 +1072,9 @@ document.addEventListener("click", (event) => {
 byId("delete-dialog").addEventListener("close", (event) => {
   if (event.target.returnValue === "delete") deletePreset();
 });
-byId("confirm-dialog").addEventListener("close", (event) => {
-  const confirmation = pendingConfirmation;
-  pendingConfirmation = undefined;
-  if (event.target.returnValue === "confirm") confirmation.action();
-  else confirmation.cancel?.();
-});
+const confirmDialog = byId("confirm-dialog");
+confirmDialog.addEventListener("submit", finishConfirmation);
+confirmDialog.addEventListener("cancel", finishConfirmation);
 byId("timer-form").addEventListener("submit", saveTimer);
 byId("preset-name").addEventListener("input", syncEditorUnload);
 durationList.addEventListener("input", refreshEditor);

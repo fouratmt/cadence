@@ -14,7 +14,7 @@ workspace=$(mktemp -d)
 trap 'rm -rf -- "$workspace"' EXIT
 
 sh scripts/stage-site.sh "$workspace"
-cp -R package.json package-lock.json playwright.config.mjs tests "$workspace/"
+cp -R .npmrc package.json package-lock.json playwright.config.mjs tests "$workspace/"
 cd "$workspace"
 npm ci
 

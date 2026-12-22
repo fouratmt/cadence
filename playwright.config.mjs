@@ -5,6 +5,7 @@ const ci = Boolean(process.env.CI);
 
 export default defineConfig({
   testDir: "./tests/browser",
+  forbidOnly: ci,
   fullyParallel: true,
   workers: ci ? 2 : Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))),
   timeout: 30_000,
